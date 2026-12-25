@@ -51,6 +51,7 @@ export const translations = {
     registerBtn: 'Create Account',
     resetBtn: 'Send Reset Link',
     googleBtn: 'Continue with Google',
+    googleRedirectBtn: 'Trouble with popup? Sign in with Google via redirect',
     googleNote:
       'Google sign-in authenticates your identity only. It does not by itself verify university affiliation unless your email domain matches an approved institution policy or an administrator approves your request.',
     switchToRegister: 'Need an account? Register',
@@ -312,6 +313,7 @@ export const translations = {
     registerBtn: 'إنشاء الحساب',
     resetBtn: 'إرسال رابط الاستعادة',
     googleBtn: 'المتابعة باستخدام Google',
+    googleRedirectBtn: 'مشكلة في النافذة المنبثقة؟ سجّل الدخول عبر Google بدون نافذة منبثقة',
     googleNote:
       'تسجيل الدخول عبر Google يثبت الهوية فقط، ولا يُعدّ بحد ذاته إثباتاً للانتماء الجامعي إلا إذا طابق نطاق البريد سياسة الجامعة المعتمدة أو وافقت الإدارة.',
     switchToRegister: 'ليس لديك حساب؟ أنشئ حساباً',

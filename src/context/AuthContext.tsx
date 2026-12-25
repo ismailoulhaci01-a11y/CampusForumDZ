@@ -1,12 +1,14 @@
 import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
 import {
   createUserWithEmailAndPassword,
+  getRedirectResult,
   onAuthStateChanged,
   reload,
   sendEmailVerification,
   sendPasswordResetEmail,
   signInWithEmailAndPassword,
   signInWithPopup,
+  signInWithRedirect,
   signOut,
   updateProfile,
   type User,
@@ -36,6 +38,7 @@ interface AuthContextValue {
   signInEmail: (email: string, password: string) => Promise<void>;
   registerEmail: (email: string, password: string, displayName: string, lang: LanguageCode) => Promise<void>;
   signInGoogle: (lang: LanguageCode) => Promise<void>;
+  signInGoogleRedirect: (lang: LanguageCode) => Promise<void>;
   logout: () => Promise<void>;
   sendVerification: () => Promise<void>;
   refreshUserState: () => Promise<void>;
@@ -141,6 +144,31 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   }, [loadSettings]);
 
   useEffect(() => {
+    let cancelled = false;
+    void (async () => {
+      try {
+        const result = await getRedirectResult(auth);
+        if (result?.user && !cancelled) {
+          let storedLang: LanguageCode = 'en';
+          try {
+            const raw = sessionStorage.getItem('cf_pending_auth_lang');
+            if (raw === 'ar' || raw === 'en') storedLang = raw;
+            sessionStorage.removeItem('cf_pending_auth_lang');
+          } catch {
+            // sessionStorage may be unavailable
+          }
+          await ensureUserDocuments(result.user, result.user.displayName || undefined, storedLang);
+        }
+      } catch (err) {
+        console.error('Redirect sign-in error:', err);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [ensureUserDocuments]);
+
+  useEffect(() => {
     let unsubProfile: (() => void) | null = null;
     let unsubPrivate: (() => void) | null = null;
 
@@ -221,9 +249,30 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     }
   };
 
+  const signInGoogleRedirect = async (lang: LanguageCode) => {
+    try {
+      sessionStorage.setItem('cf_pending_auth_lang', lang);
+    } catch {
+      // sessionStorage may be unavailable
+    }
+    await signInWithRedirect(auth, googleProvider);
+  };
+
   const signInGoogle = async (lang: LanguageCode) => {
-    const cred = await signInWithPopup(auth, googleProvider);
-    await ensureUserDocuments(cred.user, cred.user.displayName || undefined, lang);
+    try {
+      const cred = await signInWithPopup(auth, googleProvider);
+      await ensureUserDocuments(cred.user, cred.user.displayName || undefined, lang);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      if (
+        msg.includes('auth/popup-blocked') ||
+        msg.includes('auth/operation-not-supported-in-this-environment')
+      ) {
+        await signInGoogleRedirect(lang);
+        return;
+      }
+      throw err;
+    }
   };
 
   const logout = async () => {
@@ -285,6 +334,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         signInEmail,
         registerEmail,
         signInGoogle,
+        signInGoogleRedirect,
         logout,
         sendVerification,
         refreshUserState,

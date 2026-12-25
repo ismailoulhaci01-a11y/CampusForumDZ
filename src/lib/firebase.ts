@@ -120,6 +120,26 @@ export function formatReadableError(error: unknown, lang: 'en' | 'ar'): string {
         ? 'تم إغلاق نافذة تسجيل الدخول.'
         : 'Sign-in window was closed before completing authentication.';
     }
+    if (raw.includes('auth/popup-blocked')) {
+      return lang === 'ar'
+        ? 'قام المتصفح بحظر النافذة المنبثقة. جرّب خيار تسجيل الدخول عبر إعادة التوجيه بالأسفل.'
+        : 'Your browser blocked the sign-in popup. Try the redirect sign-in option below.';
+    }
+    if (raw.includes('auth/cancelled-popup-request')) {
+      return lang === 'ar'
+        ? 'تم إلغاء طلب تسجيل الدخول السابق. يرجى المحاولة مرة أخرى.'
+        : 'The previous sign-in popup was cancelled. Please try again.';
+    }
+    if (raw.includes('auth/unauthorized-domain')) {
+      return lang === 'ar'
+        ? 'هذا النطاق غير مصرح به في إعدادات Firebase Authentication (Authorized domains).'
+        : 'This domain is not listed under Firebase Authentication → Settings → Authorized domains.';
+    }
+    if (raw.includes('auth/network-request-failed')) {
+      return lang === 'ar'
+        ? 'تعذّر الاتصال بخوادم المصادقة. تحقق من اتصال الإنترنت.'
+        : 'Could not reach authentication servers. Check your internet connection.';
+    }
     if (raw.toLowerCase().includes('permission') || raw.toLowerCase().includes('insufficient')) {
       return lang === 'ar'
         ? 'ليس لديك الصلاحية لتنفيذ هذا الإجراء.'

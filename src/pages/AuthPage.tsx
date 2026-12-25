@@ -11,7 +11,7 @@ type AuthMode = 'signin' | 'register' | 'reset';
 
 export function AuthPage() {
   const { t, lang, toggleLang, isRtl } = useLanguage();
-  const { firebaseUser, signInEmail, registerEmail, signInGoogle, requestPasswordReset } = useAuth();
+  const { firebaseUser, signInEmail, registerEmail, signInGoogle, signInGoogleRedirect, requestPasswordReset } = useAuth();
   const navigate = useNavigate();
 
   const [mode, setMode] = useState<AuthMode>('signin');
@@ -78,6 +78,18 @@ export function AuthPage() {
     } catch (err) {
       setError(formatReadableError(err, lang));
     } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleGoogleRedirect = async () => {
+    setError('');
+    setNotice('');
+    setSubmitting(true);
+    try {
+      await signInGoogleRedirect(lang);
+    } catch (err) {
+      setError(formatReadableError(err, lang));
       setSubmitting(false);
     }
   };
@@ -212,6 +224,15 @@ export function AuthPage() {
                 className={`${secondaryBtnCls} w-full`}
               >
                 {t.googleBtn}
+              </button>
+
+              <button
+                type="button"
+                disabled={submitting}
+                onClick={() => void handleGoogleRedirect()}
+                className="w-full text-center text-xs font-medium text-brand-700 hover:underline cursor-pointer disabled:opacity-50"
+              >
+                {t.googleRedirectBtn}
               </button>
 
               <p className="text-xs text-slate-500 leading-relaxed">{t.googleNote}</p>
