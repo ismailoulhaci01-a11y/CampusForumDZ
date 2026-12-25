@@ -501,7 +501,7 @@ service cloud.firestore {
     // ------------------------------------------------------------------
     match /admins/{uid} {
       allow get: if isValidId(uid) && (isOwner(uid) || isAdmin());
-      allow list: if isAdmin() && existing().uid is string;
+      allow list: if isAdmin();
       allow create: if isAdmin() && isValidId(uid) && isValidAdminRecord(incoming())
         && incoming().uid == uid
         && incoming().grantedBy == request.auth.uid
@@ -534,7 +534,7 @@ service cloud.firestore {
     // ------------------------------------------------------------------
     match /users/{uid} {
       allow get: if isValidId(uid) && (isOwner(uid) || isAdmin() || isActiveVerifiedUser());
-      allow list: if (isAdmin() && existing().uid is string)
+      allow list: if isAdmin()
         || (isActiveVerifiedUser() && existing().accountStatus == 'active');
 
       allow create: if isSignedIn()
@@ -598,7 +598,7 @@ service cloud.firestore {
     // ------------------------------------------------------------------
     match /userPrivate/{uid} {
       allow get: if isValidId(uid) && (isOwner(uid) || isAdmin());
-      allow list: if isAdmin() && existing().uid is string;
+      allow list: if isAdmin();
 
       allow create: if isSignedIn()
         && isValidId(uid)
@@ -632,7 +632,7 @@ service cloud.firestore {
     // ------------------------------------------------------------------
     match /roleAssignments/{assignmentId} {
       allow get: if isValidId(assignmentId) && (isAdmin() || (isSignedIn() && existing().uid == request.auth.uid));
-      allow list: if (isAdmin() && existing().uid is string)
+      allow list: if isAdmin()
         || (isSignedIn() && existing().uid == request.auth.uid);
       allow create: if isAdmin()
         && isValidId(assignmentId)
@@ -666,7 +666,7 @@ service cloud.firestore {
             && isDelegateForScope(existing().universityId, existing().departmentId, existing().academicYearId))
       );
 
-      allow list: if (isAdmin() && existing().status is string)
+      allow list: if isAdmin()
         || (isSignedIn() && existing().uid == request.auth.uid)
         || (isDelegateAllowedByPolicy()
             && existing().uid != request.auth.uid
@@ -809,7 +809,7 @@ service cloud.firestore {
         || (isSignedIn() && existing().authorId == request.auth.uid)
       );
 
-      allow list: if (isAdmin() && existing().status is string)
+      allow list: if isAdmin()
         || (isActiveVerifiedUser() && existing().status == 'published')
         || (isSignedIn() && existing().authorId == request.auth.uid);
 
@@ -875,7 +875,7 @@ service cloud.firestore {
         || (isSignedIn() && existing().authorId == request.auth.uid)
       );
 
-      allow list: if (isAdmin() && existing().status is string)
+      allow list: if isAdmin()
         || (isActiveVerifiedUser() && existing().status == 'published')
         || (isSignedIn() && existing().authorId == request.auth.uid);
 
@@ -930,7 +930,7 @@ service cloud.firestore {
     // ------------------------------------------------------------------
     match /votes/{voteId} {
       allow get: if isValidId(voteId) && (isAdmin() || (isSignedIn() && existing().userId == request.auth.uid));
-      allow list: if (isAdmin() && existing().userId is string)
+      allow list: if isAdmin()
         || (isSignedIn() && existing().userId == request.auth.uid);
 
       allow create: if isActiveVerifiedUser()
@@ -963,7 +963,7 @@ service cloud.firestore {
         || (isActiveVerifiedUser() && existing().authorId == request.auth.uid)
       );
 
-      allow list: if (isAdmin() && existing().status is string)
+      allow list: if isAdmin()
         || (isActiveVerifiedUser() && existing().status == 'published')
         || (isActiveVerifiedUser() && existing().authorId == request.auth.uid);
 
@@ -1004,7 +1004,7 @@ service cloud.firestore {
     // ------------------------------------------------------------------
     match /reports/{reportId} {
       allow get: if isValidId(reportId) && (isAdmin() || (isSignedIn() && existing().reporterId == request.auth.uid));
-      allow list: if (isAdmin() && existing().status is string)
+      allow list: if isAdmin()
         || (isSignedIn() && existing().reporterId == request.auth.uid);
 
       allow create: if isActiveVerifiedUser()
@@ -1036,7 +1036,7 @@ service cloud.firestore {
     // ------------------------------------------------------------------
     match /moderationActions/{actionId} {
       allow get: if isValidId(actionId) && isAdmin();
-      allow list: if isAdmin() && existing().actorId is string;
+      allow list: if isAdmin();
       allow create: if isAdmin()
         && isValidId(actionId)
         && isValidModerationAction(incoming())
@@ -1050,7 +1050,7 @@ service cloud.firestore {
     // ------------------------------------------------------------------
     match /auditLogs/{logId} {
       allow get: if isValidId(logId) && isAdmin();
-      allow list: if isAdmin() && existing().actorId is string;
+      allow list: if isAdmin();
       allow create: if isSignedIn()
         && isValidId(logId)
         && isValidAuditLog(incoming())

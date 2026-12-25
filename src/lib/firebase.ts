@@ -84,9 +84,11 @@ export function formatReadableError(error: unknown, lang: 'en' | 'ar'): string {
   try {
     const parsed = JSON.parse(raw) as FirestoreErrorInfo;
     if (parsed.error?.toLowerCase().includes('permission') || parsed.error?.toLowerCase().includes('insufficient')) {
+      const target = [parsed.operationType, parsed.path].filter(Boolean).join(' ');
+      const suffix = target ? ` (${target})` : '';
       return lang === 'ar'
-        ? 'ليس لديك الصلاحية لتنفيذ هذا الإجراء في النطاق الحالي.'
-        : 'You do not have permission to perform this action within the current academic scope.';
+        ? `ليس لديك الصلاحية لتنفيذ هذا الإجراء في النطاق الحالي.${suffix}`
+        : `You do not have permission to perform this action within the current academic scope.${suffix}`;
     }
     return parsed.error || raw;
   } catch {
