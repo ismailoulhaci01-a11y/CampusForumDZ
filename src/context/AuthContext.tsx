@@ -259,6 +259,23 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   };
 
   const signInGoogle = async (lang: LanguageCode) => {
+    const isTopLevel = (() => {
+      try {
+        return window.self === window.top;
+      } catch {
+        return false;
+      }
+    })();
+    const isTouchOrMobile =
+      typeof window !== 'undefined' &&
+      (/Android|iPhone|iPad|iPod|Mobile|Tablet/i.test(navigator.userAgent) ||
+        Boolean(window.matchMedia?.('(pointer: coarse)').matches));
+
+    if (isTopLevel && isTouchOrMobile) {
+      await signInGoogleRedirect(lang);
+      return;
+    }
+
     try {
       const cred = await signInWithPopup(auth, googleProvider);
       await ensureUserDocuments(cred.user, cred.user.displayName || undefined, lang);

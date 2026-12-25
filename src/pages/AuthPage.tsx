@@ -3,7 +3,7 @@ import { Link, Navigate, useNavigate } from 'react-router-dom';
 import { ArrowLeft } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { useLanguage } from '../context/LanguageContext';
-import { FIREBASE_CONSOLE_AUTH_URL, formatReadableError } from '../lib/firebase';
+import { auth, FIREBASE_CONSOLE_AUTH_URL, formatReadableError } from '../lib/firebase';
 import { displayNameSchema, emailSchema, passwordSchema } from '../lib/validation';
 import { BrandMark, InlineAlert, inputCls, primaryBtnCls, secondaryBtnCls } from '../components/ui';
 
@@ -74,7 +74,9 @@ export function AuthPage() {
     setSubmitting(true);
     try {
       await signInGoogle(lang);
-      navigate('/dashboard');
+      if (auth.currentUser) {
+        navigate('/dashboard');
+      }
     } catch (err) {
       setError(formatReadableError(err, lang));
     } finally {
