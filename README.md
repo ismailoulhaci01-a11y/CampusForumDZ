@@ -26,8 +26,8 @@ npx eslint firestore.rules
 ```
 
 ## Firebase Console Setup Required for Pilot
-1. Enable **Email/Password** sign-in in [Firebase Console → Authentication → Sign-in method](https://console.firebase.google.com/project/buoyant-tome-1tpdm/authentication/providers) (only Google sign-in is enabled automatically by provisioning).
-2. Add your GitHub secret `FIREBASE_SERVICE_ACCOUNT_BUOYANT_TOME_1TPDM` to enable the included PR preview and `main` merge workflows under `.github/workflows/`.
+1. Enable **Email/Password** and **Google** sign-in in [Firebase Console → Authentication → Sign-in method](https://console.firebase.google.com/project/campusforum-dz-pilot/authentication/providers).
+2. Add your GitHub secret `FIREBASE_SERVICE_ACCOUNT_CAMPUSFORUM_DZ_PILOT` to enable the included PR preview and `main` merge workflows under `.github/workflows/`.
 3. Sign in as the configured bootstrap administrator (`ismailoulhaci01@gmail.com`) and open **Admin Console → Overview** to optionally load fictional pilot data (`Load Sample Pilot Data (Fictional)`).
 
 ## Documentation Index

@@ -1,12 +1,12 @@
 {
-  "projectId": "buoyant-tome-1tpdm",
-  "appId": "1:313099982242:web:cdc8917b86682e7539cefb",
-  "apiKey": "AIzaSyBEPN04FOpo_g7WSj6E811t5JesttoyAaU",
-  "authDomain": "buoyant-tome-1tpdm.firebaseapp.com",
-  "firestoreDatabaseId": "ai-studio-446c8bd9-feb6-4cd8-91fc-3040fbe837be",
-  "storageBucket": "buoyant-tome-1tpdm.firebasestorage.app",
-  "messagingSenderId": "313099982242",
+  "projectId": "campusforum-dz-pilot",
+  "appId": "1:558936829832:web:1ea8bdce3d1b9d08c3143d",
+  "apiKey": "AIzaSyBcvh5k80IxP5bIKKGefyZSQoEFd1GtlaU",
+  "authDomain": "campusforum-dz-pilot.firebaseapp.com",
+  "firestoreDatabaseId": "(default)",
+  "storageBucket": "campusforum-dz-pilot.firebasestorage.app",
+  "messagingSenderId": "558936829832",
   "measurementId": "",
-  "oAuthClientId": "313099982242-j53cg43js0bmq5ra11251igs8hl10dbg.apps.googleusercontent.com",
+  "oAuthClientId": "",
   "recaptchaSiteKey": ""
 }

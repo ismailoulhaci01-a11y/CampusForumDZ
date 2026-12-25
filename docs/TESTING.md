@@ -4,7 +4,7 @@
 - **TypeScript check (`npm run lint`)**: Verified during final build check.
 - **Production Vite + PWA build (`npm run build`)**: Verified during final build check.
 - **Firestore Security Rules static audit (`npx eslint firestore.rules`)**: Executed with `@firebase/eslint-plugin-security-rules` (exit code 0, zero reported errors).
-- **Rules deployment**: Deployed via `DeployRules` RPC to `buoyant-tome-1tpdm` / `ai-studio-446c8bd9-feb6-4cd8-91fc-3040fbe837be`.
+- **Rules deployment**: Previously deployed to the initial Starter Tier project; **must be deployed to `campusforum-dz-pilot` / `(default)`** via Firebase Console or `npx firebase deploy --only firestore:rules,firestore:indexes`.
 
 ## Checks Requiring Local Firebase Emulator / Manual Verification
 Because the build container does not run the Java-based Firebase Local Emulator Suite or headless Chromium against live user credentials, the following tests are **prepared but not auto-executed in this container**:
