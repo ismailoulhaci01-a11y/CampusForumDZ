@@ -1,0 +1,1068 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Pillar 0: Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // ------------------------------------------------------------------
+    // Global Hardened Primitives
+    // ------------------------------------------------------------------
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isEmailVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(uid) {
+      return isSignedIn() && request.auth.uid == uid;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidOptionalId(id) {
+      return id is string && (id.size() == 0 || (id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$')));
+    }
+
+    function isBoundedString(val, minLen, maxLen) {
+      return val is string && val.size() >= minLen && val.size() <= maxLen;
+    }
+
+    function isValidStringArray(arr, maxItems, maxItemLen) {
+      return arr is list
+        && arr.size() <= maxItems
+        && (arr.size() == 0 || (arr[0] is string && arr[0].size() <= maxItemLen));
+    }
+
+    // Trusted Admin Check (never trusts client claims; checks verified runtime bootstrap email or /admins/{uid})
+    function isAdmin() {
+      return isEmailVerified() && (
+        request.auth.token.email == 'ismailoulhaci01@gmail.com' ||
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    function hasUserProfile() {
+      return isSignedIn() && exists(/databases/$(database)/documents/users/$(request.auth.uid));
+    }
+
+    function currentUserData() {
+      return get(/databases/$(database)/documents/users/$(request.auth.uid)).data;
+    }
+
+    function isActiveUser() {
+      return isSignedIn() && hasUserProfile() && currentUserData().accountStatus == 'active';
+    }
+
+    function isActiveVerifiedUser() {
+      return isEmailVerified()
+        && hasUserProfile()
+        && currentUserData().accountStatus == 'active'
+        && currentUserData().verificationStatus == 'verified';
+    }
+
+    function isTeacherForModule(moduleId) {
+      return isActiveVerifiedUser()
+        && currentUserData().role == 'teacher'
+        && moduleId in currentUserData().assignedModuleIds;
+    }
+
+    function isDelegateForScope(universityId, departmentId, academicYearId) {
+      return isActiveVerifiedUser()
+        && currentUserData().role == 'delegate'
+        && currentUserData().universityId == universityId
+        && (currentUserData().departmentId == '' || currentUserData().departmentId == departmentId)
+        && (currentUserData().academicYearId == '' || currentUserData().academicYearId == academicYearId);
+    }
+
+    function isDelegateAllowedByPolicy() {
+      return exists(/databases/$(database)/documents/settings/platform)
+        && get(/databases/$(database)/documents/settings/platform).data.enableDelegateVerification == true;
+    }
+
+    // ------------------------------------------------------------------
+    // Validation Blueprints (Anti-Update-Gap)
+    // ------------------------------------------------------------------
+    function isValidAdminRecord(d) {
+      return d.keys().hasAll(['uid', 'grantedBy', 'createdAt'])
+        && d.keys().hasOnly(['uid', 'grantedBy', 'createdAt'])
+        && isValidId(d.uid)
+        && isValidId(d.grantedBy)
+        && d.createdAt is timestamp;
+    }
+
+    function isValidPlatformSettings(d) {
+      return d.keys().hasAll([
+          'universityNameEn', 'universityNameAr', 'allowedEmailDomains',
+          'enableEmailDomainVerification', 'enableStudentIdVerification',
+          'enableDelegateVerification', 'studentIdPattern', 'pilotMode',
+          'smtpConfigured', 'updatedBy', 'updatedAt'
+        ])
+        && d.keys().hasOnly([
+          'universityNameEn', 'universityNameAr', 'allowedEmailDomains',
+          'enableEmailDomainVerification', 'enableStudentIdVerification',
+          'enableDelegateVerification', 'studentIdPattern', 'pilotMode',
+          'smtpConfigured', 'updatedBy', 'updatedAt'
+        ])
+        && isBoundedString(d.universityNameEn, 1, 160)
+        && isBoundedString(d.universityNameAr, 1, 160)
+        && isValidStringArray(d.allowedEmailDomains, 20, 100)
+        && d.enableEmailDomainVerification is bool
+        && d.enableStudentIdVerification is bool
+        && d.enableDelegateVerification is bool
+        && isBoundedString(d.studentIdPattern, 0, 120)
+        && d.pilotMode is bool
+        && d.smtpConfigured is bool
+        && isValidId(d.updatedBy)
+        && d.updatedAt is timestamp;
+    }
+
+    function isValidUserProfile(d) {
+      return d.keys().hasAll([
+          'uid', 'displayName', 'role', 'verificationStatus', 'accountStatus',
+          'universityId', 'facultyId', 'departmentId', 'academicYearId', 'semesterId',
+          'assignedModuleIds', 'preferredLanguage', 'bio', 'createdAt', 'updatedAt'
+        ])
+        && d.keys().hasOnly([
+          'uid', 'displayName', 'role', 'verificationStatus', 'accountStatus',
+          'universityId', 'facultyId', 'departmentId', 'academicYearId', 'semesterId',
+          'assignedModuleIds', 'preferredLanguage', 'bio', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(d.uid)
+        && isBoundedString(d.displayName, 2, 80)
+        && d.role in ['student', 'teacher', 'delegate', 'admin']
+        && d.verificationStatus in ['pending', 'email_verified', 'pending_manual_review', 'verified', 'rejected', 'suspended']
+        && d.accountStatus in ['active', 'suspended']
+        && isValidOptionalId(d.universityId)
+        && isValidOptionalId(d.facultyId)
+        && isValidOptionalId(d.departmentId)
+        && isValidOptionalId(d.academicYearId)
+        && isValidOptionalId(d.semesterId)
+        && isValidStringArray(d.assignedModuleIds, 20, 128)
+        && d.preferredLanguage in ['en', 'ar']
+        && isBoundedString(d.bio, 0, 300)
+        && d.createdAt is timestamp
+        && d.updatedAt is timestamp;
+    }
+
+    function isValidUserPrivate(d) {
+      return d.keys().hasAll([
+          'uid', 'email', 'studentRegistrationNumber',
+          'rejectionReason', 'suspensionReason', 'createdAt', 'updatedAt'
+        ])
+        && d.keys().hasOnly([
+          'uid', 'email', 'studentRegistrationNumber',
+          'rejectionReason', 'suspensionReason', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(d.uid)
+        && isBoundedString(d.email, 0, 160)
+        && isBoundedString(d.studentRegistrationNumber, 0, 64)
+        && isBoundedString(d.rejectionReason, 0, 400)
+        && isBoundedString(d.suspensionReason, 0, 400)
+        && d.createdAt is timestamp
+        && d.updatedAt is timestamp;
+    }
+
+    function isValidRoleAssignment(d) {
+      return d.keys().hasAll([
+          'uid', 'role', 'universityId', 'facultyId', 'departmentId',
+          'academicYearId', 'semesterId', 'moduleId', 'active',
+          'grantedBy', 'createdAt', 'updatedAt'
+        ])
+        && d.keys().hasOnly([
+          'uid', 'role', 'universityId', 'facultyId', 'departmentId',
+          'academicYearId', 'semesterId', 'moduleId', 'active',
+          'grantedBy', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(d.uid)
+        && d.role in ['student', 'teacher', 'delegate', 'admin']
+        && isValidOptionalId(d.universityId)
+        && isValidOptionalId(d.facultyId)
+        && isValidOptionalId(d.departmentId)
+        && isValidOptionalId(d.academicYearId)
+        && isValidOptionalId(d.semesterId)
+        && isValidOptionalId(d.moduleId)
+        && d.active is bool
+        && isValidId(d.grantedBy)
+        && d.createdAt is timestamp
+        && d.updatedAt is timestamp;
+    }
+
+    function isValidVerificationRequest(d) {
+      return d.keys().hasAll([
+          'uid', 'displayName', 'method', 'universityEmail',
+          'studentRegistrationNumber', 'universityId', 'facultyId',
+          'departmentId', 'academicYearId', 'semesterId', 'note',
+          'status', 'reviewerId', 'reviewerNote', 'createdAt', 'updatedAt'
+        ])
+        && d.keys().hasOnly([
+          'uid', 'displayName', 'method', 'universityEmail',
+          'studentRegistrationNumber', 'universityId', 'facultyId',
+          'departmentId', 'academicYearId', 'semesterId', 'note',
+          'status', 'reviewerId', 'reviewerNote', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(d.uid)
+        && isBoundedString(d.displayName, 2, 80)
+        && d.method in ['university_email', 'student_id', 'delegate_review']
+        && isBoundedString(d.universityEmail, 0, 160)
+        && isBoundedString(d.studentRegistrationNumber, 0, 64)
+        && isValidId(d.universityId)
+        && isValidOptionalId(d.facultyId)
+        && isValidOptionalId(d.departmentId)
+        && isValidOptionalId(d.academicYearId)
+        && isValidOptionalId(d.semesterId)
+        && isBoundedString(d.note, 0, 500)
+        && d.status in ['pending', 'approved', 'rejected']
+        && isValidOptionalId(d.reviewerId)
+        && isBoundedString(d.reviewerNote, 0, 500)
+        && d.createdAt is timestamp
+        && d.updatedAt is timestamp;
+    }
+
+    function isValidUniversity(d) {
+      return d.keys().hasAll(['nameEn', 'nameAr', 'code', 'city', 'active', 'createdAt', 'updatedAt'])
+        && d.keys().hasOnly(['nameEn', 'nameAr', 'code', 'city', 'active', 'createdAt', 'updatedAt'])
+        && isBoundedString(d.nameEn, 2, 140)
+        && isBoundedString(d.nameAr, 2, 140)
+        && isBoundedString(d.code, 2, 24)
+        && isBoundedString(d.city, 0, 80)
+        && d.active is bool
+        && d.createdAt is timestamp
+        && d.updatedAt is timestamp;
+    }
+
+    function isValidFaculty(d) {
+      return d.keys().hasAll(['universityId', 'nameEn', 'nameAr', 'code', 'active', 'createdAt', 'updatedAt'])
+        && d.keys().hasOnly(['universityId', 'nameEn', 'nameAr', 'code', 'active', 'createdAt', 'updatedAt'])
+        && isValidId(d.universityId)
+        && isBoundedString(d.nameEn, 2, 140)
+        && isBoundedString(d.nameAr, 2, 140)
+        && isBoundedString(d.code, 1, 24)
+        && d.active is bool
+        && d.createdAt is timestamp
+        && d.updatedAt is timestamp;
+    }
+
+    function isValidDepartment(d) {
+      return d.keys().hasAll(['universityId', 'facultyId', 'nameEn', 'nameAr', 'code', 'active', 'createdAt', 'updatedAt'])
+        && d.keys().hasOnly(['universityId', 'facultyId', 'nameEn', 'nameAr', 'code', 'active', 'createdAt', 'updatedAt'])
+        && isValidId(d.universityId)
+        && isValidId(d.facultyId)
+        && isBoundedString(d.nameEn, 2, 140)
+        && isBoundedString(d.nameAr, 2, 140)
+        && isBoundedString(d.code, 1, 24)
+        && d.active is bool
+        && d.createdAt is timestamp
+        && d.updatedAt is timestamp;
+    }
+
+    function isValidAcademicYear(d) {
+      return d.keys().hasAll(['universityId', 'facultyId', 'departmentId', 'nameEn', 'nameAr', 'code', 'active', 'createdAt', 'updatedAt'])
+        && d.keys().hasOnly(['universityId', 'facultyId', 'departmentId', 'nameEn', 'nameAr', 'code', 'active', 'createdAt', 'updatedAt'])
+        && isValidId(d.universityId)
+        && isValidId(d.facultyId)
+        && isValidId(d.departmentId)
+        && isBoundedString(d.nameEn, 2, 120)
+        && isBoundedString(d.nameAr, 2, 120)
+        && isBoundedString(d.code, 1, 24)
+        && d.active is bool
+        && d.createdAt is timestamp
+        && d.updatedAt is timestamp;
+    }
+
+    function isValidSemester(d) {
+      return d.keys().hasAll(['universityId', 'facultyId', 'departmentId', 'academicYearId', 'nameEn', 'nameAr', 'code', 'active', 'createdAt', 'updatedAt'])
+        && d.keys().hasOnly(['universityId', 'facultyId', 'departmentId', 'academicYearId', 'nameEn', 'nameAr', 'code', 'active', 'createdAt', 'updatedAt'])
+        && isValidId(d.universityId)
+        && isValidId(d.facultyId)
+        && isValidId(d.departmentId)
+        && isValidId(d.academicYearId)
+        && isBoundedString(d.nameEn, 2, 120)
+        && isBoundedString(d.nameAr, 2, 120)
+        && isBoundedString(d.code, 1, 24)
+        && d.active is bool
+        && d.createdAt is timestamp
+        && d.updatedAt is timestamp;
+    }
+
+    function isValidModule(d) {
+      return d.keys().hasAll([
+          'universityId', 'facultyId', 'departmentId', 'academicYearId', 'semesterId',
+          'nameEn', 'nameAr', 'code', 'descriptionEn', 'descriptionAr',
+          'teacherIds', 'active', 'createdAt', 'updatedAt'
+        ])
+        && d.keys().hasOnly([
+          'universityId', 'facultyId', 'departmentId', 'academicYearId', 'semesterId',
+          'nameEn', 'nameAr', 'code', 'descriptionEn', 'descriptionAr',
+          'teacherIds', 'active', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(d.universityId)
+        && isValidId(d.facultyId)
+        && isValidId(d.departmentId)
+        && isValidId(d.academicYearId)
+        && isValidId(d.semesterId)
+        && isBoundedString(d.nameEn, 2, 140)
+        && isBoundedString(d.nameAr, 2, 140)
+        && isBoundedString(d.code, 2, 24)
+        && isBoundedString(d.descriptionEn, 0, 500)
+        && isBoundedString(d.descriptionAr, 0, 500)
+        && isValidStringArray(d.teacherIds, 10, 128)
+        && d.active is bool
+        && d.createdAt is timestamp
+        && d.updatedAt is timestamp;
+    }
+
+    function isValidQuestion(d) {
+      return d.keys().hasAll([
+          'authorId', 'authorName', 'authorRole',
+          'universityId', 'facultyId', 'departmentId', 'academicYearId', 'semesterId',
+          'moduleId', 'moduleCode', 'moduleNameEn', 'moduleNameAr',
+          'title', 'body', 'tags', 'searchTokens', 'status',
+          'acceptedAnswerId', 'answerCount', 'createdAt', 'updatedAt'
+        ])
+        && d.keys().hasOnly([
+          'authorId', 'authorName', 'authorRole',
+          'universityId', 'facultyId', 'departmentId', 'academicYearId', 'semesterId',
+          'moduleId', 'moduleCode', 'moduleNameEn', 'moduleNameAr',
+          'title', 'body', 'tags', 'searchTokens', 'status',
+          'acceptedAnswerId', 'answerCount', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(d.authorId)
+        && isBoundedString(d.authorName, 1, 80)
+        && d.authorRole in ['student', 'teacher', 'delegate', 'admin']
+        && isValidId(d.universityId)
+        && isValidId(d.facultyId)
+        && isValidId(d.departmentId)
+        && isValidId(d.academicYearId)
+        && isValidId(d.semesterId)
+        && isValidId(d.moduleId)
+        && isBoundedString(d.moduleCode, 1, 24)
+        && isBoundedString(d.moduleNameEn, 1, 140)
+        && isBoundedString(d.moduleNameAr, 1, 140)
+        && isBoundedString(d.title, 10, 180)
+        && isBoundedString(d.body, 20, 6000)
+        && isValidStringArray(d.tags, 5, 32)
+        && isValidStringArray(d.searchTokens, 20, 48)
+        && d.status in ['published', 'hidden', 'deleted', 'under_review']
+        && isValidOptionalId(d.acceptedAnswerId)
+        && d.answerCount is int
+        && d.answerCount >= 0
+        && d.createdAt is timestamp
+        && d.updatedAt is timestamp;
+    }
+
+    function isValidAnswer(d) {
+      return d.keys().hasAll([
+          'questionId', 'moduleId', 'universityId',
+          'authorId', 'authorName', 'authorRole',
+          'body', 'status', 'voteCount', 'createdAt', 'updatedAt'
+        ])
+        && d.keys().hasOnly([
+          'questionId', 'moduleId', 'universityId',
+          'authorId', 'authorName', 'authorRole',
+          'body', 'status', 'voteCount', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(d.questionId)
+        && isValidId(d.moduleId)
+        && isValidId(d.universityId)
+        && isValidId(d.authorId)
+        && isBoundedString(d.authorName, 1, 80)
+        && d.authorRole in ['student', 'teacher', 'delegate', 'admin']
+        && isBoundedString(d.body, 5, 6000)
+        && d.status in ['published', 'hidden', 'deleted']
+        && d.voteCount is int
+        && d.voteCount >= 0
+        && d.createdAt is timestamp
+        && d.updatedAt is timestamp;
+    }
+
+    function isValidVote(d) {
+      return d.keys().hasAll(['answerId', 'questionId', 'userId', 'value', 'createdAt'])
+        && d.keys().hasOnly(['answerId', 'questionId', 'userId', 'value', 'createdAt'])
+        && isValidId(d.answerId)
+        && isValidId(d.questionId)
+        && isValidId(d.userId)
+        && d.value == 1
+        && d.createdAt is timestamp;
+    }
+
+    function isValidAnnouncement(d) {
+      return d.keys().hasAll([
+          'title', 'body', 'authorId', 'authorName', 'authorRole',
+          'universityId', 'facultyId', 'departmentId', 'academicYearId', 'semesterId', 'moduleId',
+          'scopeLabel', 'status', 'publishedAt', 'startsAt', 'endsAt', 'createdAt', 'updatedAt'
+        ])
+        && d.keys().hasOnly([
+          'title', 'body', 'authorId', 'authorName', 'authorRole',
+          'universityId', 'facultyId', 'departmentId', 'academicYearId', 'semesterId', 'moduleId',
+          'scopeLabel', 'status', 'publishedAt', 'startsAt', 'endsAt', 'createdAt', 'updatedAt'
+        ])
+        && isBoundedString(d.title, 5, 180)
+        && isBoundedString(d.body, 10, 6000)
+        && isValidId(d.authorId)
+        && isBoundedString(d.authorName, 1, 80)
+        && d.authorRole in ['teacher', 'admin']
+        && isValidOptionalId(d.universityId)
+        && isValidOptionalId(d.facultyId)
+        && isValidOptionalId(d.departmentId)
+        && isValidOptionalId(d.academicYearId)
+        && isValidOptionalId(d.semesterId)
+        && isValidOptionalId(d.moduleId)
+        && isBoundedString(d.scopeLabel, 0, 180)
+        && d.status in ['draft', 'published', 'archived']
+        && d.publishedAt is timestamp
+        && isBoundedString(d.startsAt, 0, 32)
+        && isBoundedString(d.endsAt, 0, 32)
+        && d.createdAt is timestamp
+        && d.updatedAt is timestamp;
+    }
+
+    function isValidReport(d) {
+      return d.keys().hasAll([
+          'reporterId', 'reporterName', 'targetType', 'targetId', 'targetTitle',
+          'reasonCategory', 'details', 'status', 'reviewerId', 'resolutionNote',
+          'createdAt', 'updatedAt'
+        ])
+        && d.keys().hasOnly([
+          'reporterId', 'reporterName', 'targetType', 'targetId', 'targetTitle',
+          'reasonCategory', 'details', 'status', 'reviewerId', 'resolutionNote',
+          'createdAt', 'updatedAt'
+        ])
+        && isValidId(d.reporterId)
+        && isBoundedString(d.reporterName, 1, 80)
+        && d.targetType in ['question', 'answer', 'announcement', 'user']
+        && isValidId(d.targetId)
+        && isBoundedString(d.targetTitle, 0, 180)
+        && d.reasonCategory in ['spam', 'harassment', 'misinformation', 'off_topic', 'impersonation', 'other']
+        && isBoundedString(d.details, 0, 1000)
+        && d.status in ['open', 'under_review', 'resolved', 'dismissed']
+        && isValidOptionalId(d.reviewerId)
+        && isBoundedString(d.resolutionNote, 0, 600)
+        && d.createdAt is timestamp
+        && d.updatedAt is timestamp;
+    }
+
+    function isValidModerationAction(d) {
+      return d.keys().hasAll([
+          'actorId', 'actorName', 'actionType', 'targetType', 'targetId',
+          'reason', 'previousStatus', 'newStatus', 'createdAt'
+        ])
+        && d.keys().hasOnly([
+          'actorId', 'actorName', 'actionType', 'targetType', 'targetId',
+          'reason', 'previousStatus', 'newStatus', 'createdAt'
+        ])
+        && isValidId(d.actorId)
+        && isBoundedString(d.actorName, 1, 80)
+        && d.actionType in ['hide_content', 'restore_content', 'delete_content', 'suspend_user', 'reactivate_user', 'resolve_report', 'dismiss_report']
+        && d.targetType in ['question', 'answer', 'announcement', 'user', 'report']
+        && isValidId(d.targetId)
+        && isBoundedString(d.reason, 3, 600)
+        && isBoundedString(d.previousStatus, 0, 40)
+        && isBoundedString(d.newStatus, 0, 40)
+        && d.createdAt is timestamp;
+    }
+
+    function isValidAuditLog(d) {
+      return d.keys().hasAll(['actorId', 'actorRole', 'action', 'targetType', 'targetId', 'summary', 'createdAt'])
+        && d.keys().hasOnly(['actorId', 'actorRole', 'action', 'targetType', 'targetId', 'summary', 'createdAt'])
+        && isValidId(d.actorId)
+        && d.actorRole in ['student', 'teacher', 'delegate', 'admin']
+        && isBoundedString(d.action, 2, 80)
+        && isBoundedString(d.targetType, 2, 40)
+        && isValidOptionalId(d.targetId)
+        && isBoundedString(d.summary, 0, 300)
+        && d.createdAt is timestamp;
+    }
+
+    // ------------------------------------------------------------------
+    // Connection Health Ping Collection
+    // ------------------------------------------------------------------
+    match /test/{docId} {
+      allow get: if isValidId(docId);
+      allow list, create, update, delete: if false;
+    }
+
+    // ------------------------------------------------------------------
+    // Trusted Admins
+    // ------------------------------------------------------------------
+    match /admins/{uid} {
+      allow get: if isValidId(uid) && (isOwner(uid) || isAdmin());
+      allow list: if isAdmin() && existing().uid is string;
+      allow create: if isAdmin() && isValidId(uid) && isValidAdminRecord(incoming())
+        && incoming().uid == uid
+        && incoming().grantedBy == request.auth.uid
+        && incoming().createdAt == request.time;
+      allow update: if false;
+      allow delete: if isAdmin() && isValidId(uid) && uid != request.auth.uid;
+    }
+
+    // ------------------------------------------------------------------
+    // Platform Settings
+    // ------------------------------------------------------------------
+    match /settings/{settingId} {
+      allow get: if isValidId(settingId) && settingId == 'platform';
+      allow list: if false;
+      allow create: if isAdmin() && isValidId(settingId) && settingId == 'platform'
+        && isValidPlatformSettings(incoming())
+        && incoming().updatedBy == request.auth.uid
+        && incoming().updatedAt == request.time;
+      allow update: if isValidPlatformSettings(incoming())
+        && isAdmin()
+        && isValidId(settingId)
+        && settingId == 'platform'
+        && incoming().updatedBy == request.auth.uid
+        && incoming().updatedAt == request.time;
+      allow delete: if false;
+    }
+
+    // ------------------------------------------------------------------
+    // Public-Safe User Profiles (NO email, NO studentRegistrationNumber)
+    // ------------------------------------------------------------------
+    match /users/{uid} {
+      allow get: if isValidId(uid) && (isOwner(uid) || isAdmin() || isActiveVerifiedUser());
+      allow list: if (isAdmin() && existing().uid is string)
+        || (isActiveVerifiedUser() && existing().accountStatus == 'active');
+
+      allow create: if isSignedIn()
+        && isValidId(uid)
+        && isOwner(uid)
+        && isValidUserProfile(incoming())
+        && incoming().uid == request.auth.uid
+        && incoming().accountStatus == 'active'
+        && incoming().assignedModuleIds.size() == 0
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (
+          (incoming().role == 'student'
+            && incoming().verificationStatus in ['pending', 'email_verified'])
+          || (isAdmin() && incoming().role == 'admin' && incoming().verificationStatus == 'verified')
+        );
+
+      allow update: if isValidUserProfile(incoming())
+        && isValidId(uid)
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly([
+            'displayName', 'role', 'verificationStatus', 'accountStatus',
+            'universityId', 'facultyId', 'departmentId', 'academicYearId', 'semesterId',
+            'assignedModuleIds', 'preferredLanguage', 'bio', 'updatedAt'
+          ]))
+          || (isOwner(uid)
+            && existing().accountStatus == 'active'
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'displayName', 'preferredLanguage', 'bio',
+              'universityId', 'facultyId', 'departmentId', 'academicYearId', 'semesterId',
+              'updatedAt'
+            ])
+            && incoming().role == existing().role
+            && incoming().accountStatus == existing().accountStatus
+            && incoming().verificationStatus == existing().verificationStatus
+            && incoming().assignedModuleIds == existing().assignedModuleIds)
+          || (isOwner(uid)
+            && existing().accountStatus == 'active'
+            && existing().verificationStatus in ['pending', 'email_verified', 'rejected']
+            && incoming().verificationStatus in ['email_verified', 'pending_manual_review']
+            && (incoming().verificationStatus != 'email_verified' || isEmailVerified())
+            && incoming().diff(existing()).affectedKeys().hasOnly(['verificationStatus', 'updatedAt']))
+          || (isDelegateAllowedByPolicy()
+            && uid != request.auth.uid
+            && existing().role == 'student'
+            && existing().accountStatus == 'active'
+            && existing().verificationStatus == 'pending_manual_review'
+            && isDelegateForScope(existing().universityId, existing().departmentId, existing().academicYearId)
+            && incoming().verificationStatus in ['verified', 'rejected']
+            && incoming().diff(existing()).affectedKeys().hasOnly(['verificationStatus', 'updatedAt']))
+        );
+
+      allow delete: if false;
+    }
+
+    // ------------------------------------------------------------------
+    // Isolated Private PII Profiles
+    // ------------------------------------------------------------------
+    match /userPrivate/{uid} {
+      allow get: if isValidId(uid) && (isOwner(uid) || isAdmin());
+      allow list: if isAdmin() && existing().uid is string;
+
+      allow create: if isSignedIn()
+        && isValidId(uid)
+        && isOwner(uid)
+        && isValidUserPrivate(incoming())
+        && incoming().uid == request.auth.uid
+        && incoming().rejectionReason == ''
+        && incoming().suspensionReason == ''
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isValidUserPrivate(incoming())
+        && isValidId(uid)
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly([
+            'studentRegistrationNumber', 'rejectionReason', 'suspensionReason', 'updatedAt'
+          ]))
+          || (isOwner(uid) && incoming().diff(existing()).affectedKeys().hasOnly([
+            'studentRegistrationNumber', 'updatedAt'
+          ]))
+        );
+
+      allow delete: if false;
+    }
+
+    // ------------------------------------------------------------------
+    // Role / Academic Scope Assignments
+    // ------------------------------------------------------------------
+    match /roleAssignments/{assignmentId} {
+      allow get: if isValidId(assignmentId) && (isAdmin() || (isSignedIn() && existing().uid == request.auth.uid));
+      allow list: if (isAdmin() && existing().uid is string)
+        || (isSignedIn() && existing().uid == request.auth.uid);
+      allow create: if isAdmin()
+        && isValidId(assignmentId)
+        && isValidRoleAssignment(incoming())
+        && exists(/databases/$(database)/documents/users/$(incoming().uid))
+        && incoming().grantedBy == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidRoleAssignment(incoming())
+        && isAdmin()
+        && isValidId(assignmentId)
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'role', 'universityId', 'facultyId', 'departmentId', 'academicYearId',
+          'semesterId', 'moduleId', 'active', 'grantedBy', 'updatedAt'
+        ]);
+      allow delete: if isAdmin() && isValidId(assignmentId);
+    }
+
+    // ------------------------------------------------------------------
+    // Restricted Verification Requests (Strict Delegate Scope on Get & List)
+    // ------------------------------------------------------------------
+    match /verificationRequests/{requestId} {
+      allow get: if isValidId(requestId) && (
+        isAdmin()
+        || (isSignedIn() && existing().uid == request.auth.uid)
+        || (isDelegateAllowedByPolicy()
+            && existing().uid != request.auth.uid
+            && isDelegateForScope(existing().universityId, existing().departmentId, existing().academicYearId))
+      );
+
+      allow list: if (isAdmin() && existing().status is string)
+        || (isSignedIn() && existing().uid == request.auth.uid)
+        || (isDelegateAllowedByPolicy()
+            && existing().uid != request.auth.uid
+            && isDelegateForScope(existing().universityId, existing().departmentId, existing().academicYearId));
+
+      allow create: if isActiveUser()
+        && isValidId(requestId)
+        && isValidVerificationRequest(incoming())
+        && incoming().uid == request.auth.uid
+        && incoming().status == 'pending'
+        && incoming().reviewerId == ''
+        && incoming().reviewerNote == ''
+        && exists(/databases/$(database)/documents/universities/$(incoming().universityId))
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isValidVerificationRequest(incoming())
+        && isValidId(requestId)
+        && existing().status == 'pending'
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'reviewerId', 'reviewerNote', 'updatedAt'])
+        && incoming().status in ['approved', 'rejected']
+        && incoming().reviewerId == request.auth.uid
+        && (
+          isAdmin()
+          || (isDelegateAllowedByPolicy()
+              && existing().uid != request.auth.uid
+              && isDelegateForScope(existing().universityId, existing().departmentId, existing().academicYearId))
+        );
+
+      allow delete: if false;
+    }
+
+    // ------------------------------------------------------------------
+    // Academic Hierarchy (Public-readable active catalog, Admin write)
+    // ------------------------------------------------------------------
+    match /universities/{universityId} {
+      allow get: if isValidId(universityId) && (existing().active == true || isAdmin());
+      allow list: if existing().active == true || isAdmin();
+      allow create: if isAdmin() && isValidId(universityId) && isValidUniversity(incoming())
+        && incoming().createdAt == request.time && incoming().updatedAt == request.time;
+      allow update: if isValidUniversity(incoming()) && isAdmin() && isValidId(universityId)
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['nameEn', 'nameAr', 'code', 'city', 'active', 'updatedAt']);
+      allow delete: if isAdmin() && isValidId(universityId);
+    }
+
+    match /faculties/{facultyId} {
+      allow get: if isValidId(facultyId) && (existing().active == true || isAdmin());
+      allow list: if existing().active == true || isAdmin();
+      allow create: if isAdmin() && isValidId(facultyId) && isValidFaculty(incoming())
+        && exists(/databases/$(database)/documents/universities/$(incoming().universityId))
+        && incoming().createdAt == request.time && incoming().updatedAt == request.time;
+      allow update: if isValidFaculty(incoming()) && isAdmin() && isValidId(facultyId)
+        && incoming().universityId == existing().universityId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['nameEn', 'nameAr', 'code', 'active', 'updatedAt']);
+      allow delete: if isAdmin() && isValidId(facultyId);
+    }
+
+    match /departments/{departmentId} {
+      allow get: if isValidId(departmentId) && (existing().active == true || isAdmin());
+      allow list: if existing().active == true || isAdmin();
+      allow create: if isAdmin() && isValidId(departmentId) && isValidDepartment(incoming())
+        && exists(/databases/$(database)/documents/faculties/$(incoming().facultyId))
+        && incoming().createdAt == request.time && incoming().updatedAt == request.time;
+      allow update: if isValidDepartment(incoming()) && isAdmin() && isValidId(departmentId)
+        && incoming().universityId == existing().universityId
+        && incoming().facultyId == existing().facultyId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['nameEn', 'nameAr', 'code', 'active', 'updatedAt']);
+      allow delete: if isAdmin() && isValidId(departmentId);
+    }
+
+    match /academicYears/{yearId} {
+      allow get: if isValidId(yearId) && (existing().active == true || isAdmin());
+      allow list: if existing().active == true || isAdmin();
+      allow create: if isAdmin() && isValidId(yearId) && isValidAcademicYear(incoming())
+        && exists(/databases/$(database)/documents/departments/$(incoming().departmentId))
+        && incoming().createdAt == request.time && incoming().updatedAt == request.time;
+      allow update: if isValidAcademicYear(incoming()) && isAdmin() && isValidId(yearId)
+        && incoming().universityId == existing().universityId
+        && incoming().facultyId == existing().facultyId
+        && incoming().departmentId == existing().departmentId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['nameEn', 'nameAr', 'code', 'active', 'updatedAt']);
+      allow delete: if isAdmin() && isValidId(yearId);
+    }
+
+    match /semesters/{semesterId} {
+      allow get: if isValidId(semesterId) && (existing().active == true || isAdmin());
+      allow list: if existing().active == true || isAdmin();
+      allow create: if isAdmin() && isValidId(semesterId) && isValidSemester(incoming())
+        && exists(/databases/$(database)/documents/academicYears/$(incoming().academicYearId))
+        && incoming().createdAt == request.time && incoming().updatedAt == request.time;
+      allow update: if isValidSemester(incoming()) && isAdmin() && isValidId(semesterId)
+        && incoming().universityId == existing().universityId
+        && incoming().facultyId == existing().facultyId
+        && incoming().departmentId == existing().departmentId
+        && incoming().academicYearId == existing().academicYearId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['nameEn', 'nameAr', 'code', 'active', 'updatedAt']);
+      allow delete: if isAdmin() && isValidId(semesterId);
+    }
+
+    match /modules/{moduleId} {
+      allow get: if isValidId(moduleId) && (existing().active == true || isAdmin());
+      allow list: if existing().active == true || isAdmin();
+      allow create: if isAdmin() && isValidId(moduleId) && isValidModule(incoming())
+        && exists(/databases/$(database)/documents/semesters/$(incoming().semesterId))
+        && incoming().createdAt == request.time && incoming().updatedAt == request.time;
+      allow update: if isValidModule(incoming()) && isAdmin() && isValidId(moduleId)
+        && incoming().universityId == existing().universityId
+        && incoming().facultyId == existing().facultyId
+        && incoming().departmentId == existing().departmentId
+        && incoming().academicYearId == existing().academicYearId
+        && incoming().semesterId == existing().semesterId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'nameEn', 'nameAr', 'code', 'descriptionEn', 'descriptionAr', 'teacherIds', 'active', 'updatedAt'
+        ]);
+      allow delete: if isAdmin() && isValidId(moduleId);
+    }
+
+    // ------------------------------------------------------------------
+    // Questions
+    // ------------------------------------------------------------------
+    match /questions/{questionId} {
+      allow get: if isValidId(questionId) && (
+        isAdmin()
+        || (isActiveVerifiedUser() && existing().status == 'published')
+        || (isSignedIn() && existing().authorId == request.auth.uid)
+      );
+
+      allow list: if (isAdmin() && existing().status is string)
+        || (isActiveVerifiedUser() && existing().status == 'published')
+        || (isSignedIn() && existing().authorId == request.auth.uid);
+
+      allow create: if isActiveVerifiedUser()
+        && isValidId(questionId)
+        && isValidQuestion(incoming())
+        && incoming().authorId == request.auth.uid
+        && incoming().authorRole == currentUserData().role
+        && incoming().status == 'published'
+        && incoming().acceptedAnswerId == ''
+        && incoming().answerCount == 0
+        && exists(/databases/$(database)/documents/modules/$(incoming().moduleId))
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isValidQuestion(incoming())
+        && isValidId(questionId)
+        && incoming().authorId == existing().authorId
+        && incoming().moduleId == existing().moduleId
+        && incoming().universityId == existing().universityId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly([
+            'status', 'acceptedAnswerId', 'title', 'body', 'tags', 'searchTokens', 'updatedAt'
+          ]))
+          || (isActiveVerifiedUser()
+            && existing().authorId == request.auth.uid
+            && existing().status == 'published'
+            && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'body', 'tags', 'searchTokens', 'updatedAt']))
+          || (isActiveVerifiedUser()
+            && existing().authorId == request.auth.uid
+            && existing().status == 'published'
+            && incoming().status == 'deleted'
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']))
+          || (isActiveVerifiedUser()
+            && existing().authorId == request.auth.uid
+            && existing().status == 'published'
+            && incoming().diff(existing()).affectedKeys().hasOnly(['acceptedAnswerId', 'updatedAt'])
+            && (
+              incoming().acceptedAnswerId == ''
+              || (exists(/databases/$(database)/documents/answers/$(incoming().acceptedAnswerId))
+                  && get(/databases/$(database)/documents/answers/$(incoming().acceptedAnswerId)).data.questionId == questionId
+                  && get(/databases/$(database)/documents/answers/$(incoming().acceptedAnswerId)).data.status == 'published')
+            ))
+          // Spark-tier trade-off documented in docs/KNOWN_LIMITATIONS.md: client transactional answerCount delta +/- 1
+          || (isActiveVerifiedUser()
+            && existing().status == 'published'
+            && incoming().diff(existing()).affectedKeys().hasOnly(['answerCount', 'updatedAt'])
+            && (incoming().answerCount == existing().answerCount + 1 || incoming().answerCount == existing().answerCount - 1))
+        );
+
+      allow delete: if false;
+    }
+
+    // ------------------------------------------------------------------
+    // Answers
+    // ------------------------------------------------------------------
+    match /answers/{answerId} {
+      allow get: if isValidId(answerId) && (
+        isAdmin()
+        || (isActiveVerifiedUser() && existing().status == 'published')
+        || (isSignedIn() && existing().authorId == request.auth.uid)
+      );
+
+      allow list: if (isAdmin() && existing().status is string)
+        || (isActiveVerifiedUser() && existing().status == 'published')
+        || (isSignedIn() && existing().authorId == request.auth.uid);
+
+      allow create: if isActiveVerifiedUser()
+        && isValidId(answerId)
+        && isValidAnswer(incoming())
+        && incoming().authorId == request.auth.uid
+        && incoming().authorRole == currentUserData().role
+        && incoming().status == 'published'
+        && incoming().voteCount == 0
+        && exists(/databases/$(database)/documents/questions/$(incoming().questionId))
+        && get(/databases/$(database)/documents/questions/$(incoming().questionId)).data.status == 'published'
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isValidAnswer(incoming())
+        && isValidId(answerId)
+        && incoming().questionId == existing().questionId
+        && incoming().authorId == existing().authorId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'body', 'updatedAt']))
+          || (isActiveVerifiedUser()
+            && existing().authorId == request.auth.uid
+            && existing().status == 'published'
+            && incoming().diff(existing()).affectedKeys().hasOnly(['body', 'updatedAt']))
+          || (isActiveVerifiedUser()
+            && existing().authorId == request.auth.uid
+            && existing().status == 'published'
+            && incoming().status == 'deleted'
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']))
+          || (isActiveVerifiedUser()
+            && existing().status == 'published'
+            && incoming().diff(existing()).affectedKeys().hasOnly(['voteCount', 'updatedAt'])
+            && incoming().voteCount == existing().voteCount + 1
+            && !exists(/databases/$(database)/documents/votes/$(answerId + '_' + request.auth.uid))
+            && existsAfter(/databases/$(database)/documents/votes/$(answerId + '_' + request.auth.uid)))
+          || (isActiveVerifiedUser()
+            && existing().status == 'published'
+            && incoming().diff(existing()).affectedKeys().hasOnly(['voteCount', 'updatedAt'])
+            && incoming().voteCount == existing().voteCount - 1
+            && exists(/databases/$(database)/documents/votes/$(answerId + '_' + request.auth.uid))
+            && !existsAfter(/databases/$(database)/documents/votes/$(answerId + '_' + request.auth.uid)))
+        );
+
+      allow delete: if false;
+    }
+
+    // ------------------------------------------------------------------
+    // Deterministic Votes ({answerId}_{uid})
+    // ------------------------------------------------------------------
+    match /votes/{voteId} {
+      allow get: if isValidId(voteId) && (isAdmin() || (isSignedIn() && existing().userId == request.auth.uid));
+      allow list: if (isAdmin() && existing().userId is string)
+        || (isSignedIn() && existing().userId == request.auth.uid);
+
+      allow create: if isActiveVerifiedUser()
+        && isValidId(voteId)
+        && isValidVote(incoming())
+        && incoming().userId == request.auth.uid
+        && voteId == (incoming().answerId + '_' + request.auth.uid)
+        && incoming().createdAt == request.time
+        && exists(/databases/$(database)/documents/answers/$(incoming().answerId))
+        && getAfter(/databases/$(database)/documents/answers/$(incoming().answerId)).data.voteCount
+           == get(/databases/$(database)/documents/answers/$(incoming().answerId)).data.voteCount + 1;
+
+      allow update: if false;
+
+      allow delete: if isActiveVerifiedUser()
+        && isValidId(voteId)
+        && existing().userId == request.auth.uid
+        && exists(/databases/$(database)/documents/answers/$(existing().answerId))
+        && getAfter(/databases/$(database)/documents/answers/$(existing().answerId)).data.voteCount
+           == get(/databases/$(database)/documents/answers/$(existing().answerId)).data.voteCount - 1;
+    }
+
+    // ------------------------------------------------------------------
+    // Official Announcements (Teachers within scope & Admins only)
+    // ------------------------------------------------------------------
+    match /announcements/{announcementId} {
+      allow get: if isValidId(announcementId) && (
+        isAdmin()
+        || (isActiveVerifiedUser() && existing().status == 'published')
+        || (isActiveVerifiedUser() && existing().authorId == request.auth.uid)
+      );
+
+      allow list: if (isAdmin() && existing().status is string)
+        || (isActiveVerifiedUser() && existing().status == 'published')
+        || (isActiveVerifiedUser() && existing().authorId == request.auth.uid);
+
+      allow create: if isValidId(announcementId)
+        && isValidAnnouncement(incoming())
+        && incoming().authorId == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (
+          (isAdmin() && incoming().authorRole == 'admin')
+          || (incoming().authorRole == 'teacher'
+              && incoming().moduleId != ''
+              && isTeacherForModule(incoming().moduleId))
+        );
+
+      allow update: if isValidAnnouncement(incoming())
+        && isValidId(announcementId)
+        && incoming().authorId == existing().authorId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly([
+            'title', 'body', 'scopeLabel', 'status', 'publishedAt', 'startsAt', 'endsAt', 'updatedAt'
+          ]))
+          || (existing().authorId == request.auth.uid
+              && existing().moduleId != ''
+              && isTeacherForModule(existing().moduleId)
+              && incoming().diff(existing()).affectedKeys().hasOnly([
+                'title', 'body', 'status', 'publishedAt', 'startsAt', 'endsAt', 'updatedAt'
+              ]))
+        );
+
+      allow delete: if isAdmin() && isValidId(announcementId);
+    }
+
+    // ------------------------------------------------------------------
+    // Reports
+    // ------------------------------------------------------------------
+    match /reports/{reportId} {
+      allow get: if isValidId(reportId) && (isAdmin() || (isSignedIn() && existing().reporterId == request.auth.uid));
+      allow list: if (isAdmin() && existing().status is string)
+        || (isSignedIn() && existing().reporterId == request.auth.uid);
+
+      allow create: if isActiveVerifiedUser()
+        && isValidId(reportId)
+        && isValidReport(incoming())
+        && incoming().reporterId == request.auth.uid
+        && incoming().status == 'open'
+        && incoming().reviewerId == ''
+        && incoming().resolutionNote == ''
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isValidReport(incoming())
+        && isAdmin()
+        && isValidId(reportId)
+        && incoming().reporterId == existing().reporterId
+        && incoming().targetType == existing().targetType
+        && incoming().targetId == existing().targetId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().reviewerId == request.auth.uid
+        && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'reviewerId', 'resolutionNote', 'updatedAt']);
+
+      allow delete: if false;
+    }
+
+    // ------------------------------------------------------------------
+    // Immutable Moderation Actions
+    // ------------------------------------------------------------------
+    match /moderationActions/{actionId} {
+      allow get: if isValidId(actionId) && isAdmin();
+      allow list: if isAdmin() && existing().actorId is string;
+      allow create: if isAdmin()
+        && isValidId(actionId)
+        && isValidModerationAction(incoming())
+        && incoming().actorId == request.auth.uid
+        && incoming().createdAt == request.time;
+      allow update, delete: if false;
+    }
+
+    // ------------------------------------------------------------------
+    // Append-Only Audit Logs
+    // ------------------------------------------------------------------
+    match /auditLogs/{logId} {
+      allow get: if isValidId(logId) && isAdmin();
+      allow list: if isAdmin() && existing().actorId is string;
+      allow create: if isSignedIn()
+        && isValidId(logId)
+        && isValidAuditLog(incoming())
+        && incoming().actorId == request.auth.uid
+        && incoming().createdAt == request.time
+        && (
+          (isAdmin() && incoming().actorRole == 'admin')
+          || (isActiveVerifiedUser()
+              && currentUserData().role in ['teacher', 'delegate']
+              && incoming().actorRole == currentUserData().role)
+        );
+      allow update, delete: if false;
+    }
+  }
+}

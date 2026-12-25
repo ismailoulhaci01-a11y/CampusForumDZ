@@ -1,0 +1,6 @@
+{
+  "name": "CampusForum DZ",
+  "description": "A verified, module-based bilingual (English & Arabic) academic discussion and Q&A platform for Algerian universities.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
